@@ -59,3 +59,20 @@ export function LoginForm() {
     </form>
   )
 }
+
+/** Submits the surrounding form to `action` for the ticked rows, after asking. */
+export function BulkButton({ action, ask, label }: { action: (form: FormData) => Promise<void>; ask: string; label: string }) {
+  return (
+    <button
+      className="danger"
+      formAction={action}
+      onClick={(e) => {
+        const count = e.currentTarget.form?.querySelectorAll('input[name=id]:checked').length
+        if (!count) window.alert('Tick at least one meeting first.')
+        if (!count || !window.confirm(`${ask} Selected: ${count}. This cannot be undone.`)) e.preventDefault()
+      }}
+    >
+      {label}
+    </button>
+  )
+}

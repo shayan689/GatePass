@@ -40,6 +40,15 @@ node --env-file=.env.hosted scripts/add-staff.mjs name@company.com host "Full Na
 
 Run `npm run build` again before testing locally, because the database address is fixed at build time.
 
+## Forgotten password, and backups
+
+```sh
+node --env-file=.env.hosted scripts/reset-password.mjs name@company.com   # prints a new password once
+npm run backup:hosted                                                     # meetings and visitors, into backups/
+```
+
+A backup holds visitor details, so keep it private. Restoring one has not been tried.
+
 ## Tests
 
 ```sh
@@ -62,5 +71,6 @@ npm run test:e2e    # whole flow in Chrome, with `npm run build && npm start` ru
 - Entry opens 30 minutes before the start and closes at the end time.
 - A pass admits one person once. Someone who leaves and comes back needs a new pass.
 - One office, times in India Standard Time (`lib/core.ts`).
+- A meeting starting 6 PM or later may end up to 6 AM the next day.
 - Meetings and their visitors are deleted 90 days after the meeting ends, every night. Change the number in a new migration that reschedules the `purge-visits` job.
 - Anyone who has a visitor's link can show that pass. The guard should check the name.

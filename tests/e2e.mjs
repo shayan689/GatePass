@@ -249,6 +249,29 @@ try {
   assert.equal((await admin.from('meetings').select('id').eq('id', later.id)).data.length, 0)
   step('an unused meeting can be deleted')
 
+  const add = async (room, from, to) => (await admin.from('meetings')
+    .insert({ title, room, host_name: 'E2E', starts_at: new Date(Date.now() + from * 60e3).toISOString(), ends_at: new Date(Date.now() + to * 60e3).toISOString() })
+    .select('id').single()).data.id
+  const [future, missed, attended] = [await add('Bulk-future', 60, 120), await add('Bulk-missed', -120, -60), await add('Bulk-attended', -120, -60)]
+  await admin.from('passes').insert({ meeting_id: attended, name: 'Was Here', contact: 'here@example.com', checked_in_at: new Date().toISOString() })
+  await host.goto(`${APP}/meetings`)
+  const past = host.getByRole('region', { name: 'Past meetings' })
+  await past.getByRole('row', { name: /Bulk-missed/ }).waitFor()
+  assert.equal(await past.getByRole('row', { name: /Bulk-future/ }).count(), 0)
+  step('ended meetings are listed under Past meetings')
+
+  const tick = (room) => host.getByRole('row', { name: new RegExp(room) }).getByRole('checkbox').check()
+  await tick('Bulk-future')
+  await host.getByRole('button', { name: 'Cancel selected' }).click()
+  await host.getByText('1 cancelled.').waitFor()
+  assert.ok((await admin.from('meetings').select('cancelled_at').eq('id', future).single()).data.cancelled_at)
+  for (const room of ['Bulk-future', 'Bulk-missed', 'Bulk-attended']) await tick(room)
+  await host.getByRole('button', { name: 'Delete selected' }).click()
+  await host.getByText('2 deleted. 1 kept, because a visitor checked in.').waitFor()
+  const left = (await admin.from('meetings').select('id').in('id', [future, missed, attended])).data.map((m) => m.id)
+  assert.deepEqual(left, [attended])
+  step('several meetings can be cancelled or deleted at once, and attended ones are kept')
+
   assert.deepEqual(errors, [])
   step('no page errors')
   process.stdout.write(`Screenshots: ${shots}\n`)

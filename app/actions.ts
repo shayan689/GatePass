@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
-import { checkVisitors, createLimiter, dayRange, fmtDate, fmtTime, toInstant, type PassDetails, type Visitor } from '@/lib/core'
+import { checkVisitors, createLimiter, dayRange, fmtDate, fmtTime, meetingTimes, type PassDetails, type Visitor } from '@/lib/core'
 import { db, requireStaff, sendCancellations, sendPasses, unwrap } from '@/lib/server'
 
 export type FormState = { error?: string; email?: string }
@@ -34,9 +34,9 @@ export async function signOut() {
 
 function readMeeting(form: FormData) {
   const meeting = { title: text(form, 'title'), room: text(form, 'room'), host_name: text(form, 'host_name') }
-  const starts_at = toInstant(text(form, 'date'), text(form, 'starts'))
-  const ends_at = toInstant(text(form, 'date'), text(form, 'ends'))
-  if (!meeting.title || !meeting.room || !meeting.host_name || !starts_at || !ends_at) return 'Fill in every meeting detail.'
+  const times = meetingTimes(text(form, 'date'), text(form, 'starts'), text(form, 'ends'))
+  if (!meeting.title || !meeting.room || !meeting.host_name || !times) return 'Fill in every meeting detail.'
+  const [starts_at, ends_at] = times
   if (ends_at <= starts_at) return 'The meeting must end after it starts.'
   if (ends_at < new Date().toISOString()) return `That meeting would have ended at ${fmtTime(ends_at)} on ${fmtDate(ends_at)}, which has passed. Check AM and PM.`
   return { ...meeting, starts_at, ends_at }
@@ -111,16 +111,49 @@ export async function addVisitors(id: string, _: FormState, form: FormData): Pro
   redirect(`/meetings/${id}?note=${encodeURIComponent(note)}`)
 }
 
+/** Cancels one upcoming meeting and emails its visitors. Null if it was already cancelled or over. */
+async function cancelOne(id: string) {
+  const supabase = await db()
+  const now = new Date().toISOString()
+  // Only the request that actually cancels sends email, so a second tab cannot send it twice.
+  const [meeting] = unwrap(await supabase.from('meetings').update({ cancelled_at: now }).eq('id', id).is('cancelled_at', null).gt('ends_at', now).select())
+  if (!meeting) return null
+  const passes = unwrap(await supabase.from('passes').select().eq('meeting_id', id).is('revoked_at', null).is('checked_in_at', null))
+  return sendCancellations(meeting, passes)
+}
+
+const mailed = (sent: number, failed: number) => `${sent} emailed${failed ? `, ${failed} email failed` : ''}. Tell anyone without an email yourself.`
+
 export async function cancelMeeting(id: string) {
   await requireStaff('host')
+  const mail = await cancelOne(id)
+  if (!mail) redirect(`/meetings/${id}`)
+  redirect(`/meetings/${id}?note=${encodeURIComponent(`Meeting cancelled. ${mailed(mail.sent, mail.failed)}`)}`)
+}
+
+export async function cancelMeetings(form: FormData) {
+  await requireStaff('host')
+  const done: { sent: number; failed: number }[] = []
+  // One at a time, so a long selection does not open many mail connections at once.
+  for (const id of form.getAll('id')) {
+    const mail = await cancelOne(String(id))
+    if (mail) done.push(mail)
+  }
+  const sum = (key: 'sent' | 'failed') => done.reduce((n, m) => n + m[key], 0)
+  const skipped = form.getAll('id').length - done.length
+  const note = `${done.length} cancelled. ${mailed(sum('sent'), sum('failed'))}${skipped ? ` ${skipped} already over or cancelled.` : ''}`
+  redirect(`/meetings?note=${encodeURIComponent(note)}`)
+}
+
+export async function deleteMeetings(form: FormData) {
+  await requireStaff('host')
+  const ids = form.getAll('id').map(String)
   const supabase = await db()
-  // Only the request that actually cancels sends email, so a second tab cannot send it twice.
-  const [meeting] = unwrap(await supabase.from('meetings').update({ cancelled_at: new Date().toISOString() }).eq('id', id).is('cancelled_at', null).select())
-  if (!meeting) redirect(`/meetings/${id}`)
-  const passes = unwrap(await supabase.from('passes').select().eq('meeting_id', id).is('revoked_at', null).is('checked_in_at', null))
-  const mail = await sendCancellations(meeting, passes)
-  const note = `Meeting cancelled. ${mail.sent} emailed${mail.failed ? `, ${mail.failed} email failed` : ''}. Tell anyone without an email yourself.`
-  redirect(`/meetings/${id}?note=${encodeURIComponent(note)}`)
+  // The database skips any meeting a visitor has checked in to.
+  const gone = unwrap(await supabase.from('meetings').delete().in('id', ids).select('id'))
+  const kept = ids.length - gone.length
+  const note = `${gone.length} deleted.${kept ? ` ${kept} kept, because a visitor checked in.` : ''}`
+  redirect(`/meetings?note=${encodeURIComponent(note)}`)
 }
 
 export async function deleteMeeting(id: string) {
@@ -172,7 +205,8 @@ export async function findToday(query: string) {
       .from('passes')
       .select('id, name, company, token, meetings!inner(title, starts_at)')
       .ilike('name', `%${q}%`)
-      .gte('meetings.starts_at', from)
+      // Overlaps today, so a meeting that began last night is still found.
+      .gt('meetings.ends_at', from)
       .lt('meetings.starts_at', to)
       .limit(10),
   ) as unknown as { id: string; name: string; company: string; token: string; meetings: { title: string; starts_at: string } }[]

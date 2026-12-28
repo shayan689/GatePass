@@ -7,7 +7,7 @@ export default async function Today() {
   const supabase = await db()
   const [from, to] = dayRange()
   const meetings = unwrap(
-    await supabase.from('meetings').select('*, passes(*, status)').gte('starts_at', from).lt('starts_at', to).order('starts_at'),
+    await supabase.from('meetings').select('*, passes(*, status)').gt('ends_at', from).lt('starts_at', to).order('starts_at'),
   )
   const visitors = meetings.flatMap((m) => m.passes.map((p: { id: string; name: string; company: string; status: Status }) => ({ ...p, meeting: m })))
   const count = (...s: Status[]) => visitors.filter((v) => s.includes(v.status)).length

@@ -119,3 +119,6 @@ td button, td .btn { white-space: nowrap; overflow-wrap: normal; }
 /* Text links in tables and the edit toggle are tap targets too. */
 td a { display: inline-block; padding: 13px 0; margin: -8px 0; }
 summary { min-height: 44px; display: list-item; align-content: center; cursor: pointer; }
+
+.tick { display: inline-grid; place-items: center; width: 44px; height: 44px; margin: -8px 0; cursor: pointer; }
+.tick input { width: 20px; height: 20px; min-height: 0; }

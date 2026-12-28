@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseVisitors, checkVisitors, isEmail, toCsv, toInstant, dayRange, codeFrom, createLimiter } from '../lib/core.ts'
+import { parseVisitors, checkVisitors, isEmail, toCsv, toInstant, dayRange, codeFrom, createLimiter, meetingTimes } from '../lib/core.ts'
 import { mailHtml } from '../lib/mail.ts'
 
 test('parses a pasted list, skipping blank lines', () => {
@@ -75,4 +75,12 @@ test('visitor email shows the details and never runs what was typed', () => {
   assert.match(html, /cid:qr/)
   assert.match(html, /href="http:\/\/x\/p\/abc"/)
   assert.ok(!mailHtml({ heading: 'Cancelled', name: 'A', intro: 'Off.', rows: [] }).includes('cid:qr'))
+})
+
+test('an evening meeting may run past midnight, but an AM/PM slip is not rolled over', () => {
+  assert.deepEqual(meetingTimes('2026-12-29', '23:00', '00:30'), ['2026-12-29T17:30:00.000Z', '2026-12-29T19:00:00.000Z'])
+  assert.deepEqual(meetingTimes('2026-12-29', '10:00', '11:00'), ['2026-12-29T04:30:00.000Z', '2026-12-29T05:30:00.000Z'])
+  const [from, to] = meetingTimes('2026-12-29', '16:45', '07:15')!
+  assert.ok(to <= from)
+  assert.equal(meetingTimes('', '10:00', '11:00'), null)
 })

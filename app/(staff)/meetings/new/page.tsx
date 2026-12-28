@@ -9,7 +9,7 @@ export default async function NewMeeting() {
   const next = new Date(Math.ceil(Date.now() / quarter) * quarter)
   const later = new Date(next.getTime() + 60 * 60_000)
   const starts = fmtTime(next)
-  const ends = isoDay(later) === isoDay(next) ? fmtTime(later) : '23:45'
+  const ends = fmtTime(later)
 
   return (
     <>

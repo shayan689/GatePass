@@ -9,3 +9,5 @@ supabase/.branches/
 .gstack/
 .impeccable/
 .serena/
+# visitor details
+backups/

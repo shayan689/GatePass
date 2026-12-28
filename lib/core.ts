@@ -69,6 +69,15 @@ export function toInstant(date: string, time: string): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString()
 }
 
+/** An evening meeting that ends in the small hours ends the next day. Other backwards times stay backwards, to be refused. */
+export function meetingTimes(date: string, starts: string, ends: string): [string, string] | null {
+  const from = toInstant(date, starts)
+  const to = toInstant(date, ends)
+  if (!from || !to) return null
+  const overnight = starts >= '18:00' && ends <= '06:00'
+  return [from, overnight ? new Date(Date.parse(to) + 86_400_000).toISOString() : to]
+}
+
 const format = (opts: Intl.DateTimeFormatOptions, locale = 'en-GB') => (value: string | Date) =>
   new Intl.DateTimeFormat(locale, { timeZone: OFFICE_TZ, ...opts }).format(new Date(value))
 

@@ -82,7 +82,7 @@ async function mailVisitors(passes: Pass[], write: (p: Pass) => Message) {
     }),
   )
   const sentIds = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
-  results.forEach((r) => r.status === 'rejected' && console.error('Visitor email failed:', r.reason))
+  results.forEach((r) => r.status === 'rejected' && console.error('Visitor email failed:', r.reason?.code, r.reason?.responseCode))
   return { sentIds, failed: targets.length - sentIds.length }
 }
 
@@ -103,7 +103,7 @@ export async function sendPasses(meeting: Meeting, passes: Pass[], prefix = '') 
     lines: [
       `Hello ${p.name},`,
       '',
-      `${meeting.host_name} is expecting you at VSP AI & Robotics.`,
+      `Looking forward to seeing you with ${meeting.host_name} at VSP AI & Robotics.`,
       meeting.title,
       when(meeting),
       '',
@@ -113,7 +113,7 @@ export async function sendPasses(meeting: Meeting, passes: Pass[], prefix = '') 
     html: mailHtml({
       heading: prefix ? 'Your meeting has a new time' : 'Your gatepass',
       name: p.name,
-      intro: `${meeting.host_name} is expecting you at VSP AI & Robotics.`,
+      intro: `Looking forward to seeing you with ${meeting.host_name} at VSP AI & Robotics.`,
       rows: rows(meeting),
       link: passLink(p.token),
     }),

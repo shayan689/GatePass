@@ -11,6 +11,7 @@
     "test": "node --test tests/unit.test.ts",
     "test:db": "node --env-file=.env.local --test tests/db.test.mjs",
     "add-staff": "node --env-file=.env.local scripts/add-staff.mjs",
+    "backup:hosted": "mkdir -p backups && supabase db dump --linked --data-only --schema public -f backups/gatepass-$(date +%F-%H%M).sql",
     "test:e2e": "node --env-file=.env.local tests/e2e.mjs"
   },
   "dependencies": {
