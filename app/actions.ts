@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
 import { checkVisitors, createLimiter, dayRange, fmtDate, fmtTime, toInstant, type PassDetails, type Visitor } from '@/lib/core'
-import { db, requireStaff, sendPasses, unwrap } from '@/lib/server'
+import { db, requireStaff, sendCancellations, sendPasses, unwrap } from '@/lib/server'
 
 export type FormState = { error?: string; email?: string }
 
@@ -114,8 +114,13 @@ export async function addVisitors(id: string, _: FormState, form: FormData): Pro
 export async function cancelMeeting(id: string) {
   await requireStaff('host')
   const supabase = await db()
-  unwrap(await supabase.from('meetings').update({ cancelled_at: new Date().toISOString() }).eq('id', id).select('id').single())
-  revalidatePath(`/meetings/${id}`)
+  // Only the request that actually cancels sends email, so a second tab cannot send it twice.
+  const [meeting] = unwrap(await supabase.from('meetings').update({ cancelled_at: new Date().toISOString() }).eq('id', id).is('cancelled_at', null).select())
+  if (!meeting) redirect(`/meetings/${id}`)
+  const passes = unwrap(await supabase.from('passes').select().eq('meeting_id', id).is('revoked_at', null).is('checked_in_at', null))
+  const mail = await sendCancellations(meeting, passes)
+  const note = `Meeting cancelled. ${mail.sent} emailed${mail.failed ? `, ${mail.failed} email failed` : ''}. Tell anyone without an email yourself.`
+  redirect(`/meetings/${id}?note=${encodeURIComponent(note)}`)
 }
 
 export async function deleteMeeting(id: string) {

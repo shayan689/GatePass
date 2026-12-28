@@ -27,7 +27,7 @@ export default async function Meeting({ params, searchParams }: { params: Promis
         </div>
         <div className="row">
           {m.cancelled_at && <span className="chip cancelled">Cancelled</span>}
-          {open && <ConfirmButton action={cancelMeeting.bind(null, id)} label="Cancel meeting" ask="Cancel this meeting? No pass will work at the gate. This cannot be undone." />}
+          {open && <ConfirmButton action={cancelMeeting.bind(null, id)} label="Cancel meeting" ask="Cancel this meeting? No pass will work at the gate, and visitors with an email address are told. This cannot be undone." />}
           {unused && <ConfirmButton action={deleteMeeting.bind(null, id)} label="Delete meeting" ask="Delete this meeting and its visitors? Their pass links will stop opening. This cannot be undone." />}
         </div>
       </div>

@@ -60,35 +60,60 @@ export const passLink = (token: string) => `${required('APP_URL')}/p/${token}`
 type Meeting = { title: string; room: string; host_name: string; starts_at: string; ends_at: string }
 type Pass = { id: string; name: string; contact: string; token: string }
 
-/** Emails each pass that has an email address. Returns how many were sent and failed. */
-export async function sendPasses(meeting: Meeting, passes: Pass[], prefix = '') {
+type Message = { subject: string; lines: string[] }
+
+/** Sends one message to each pass that has an email address. */
+async function mailVisitors(passes: Pass[], write: (p: Pass) => Message) {
   const targets = passes.filter((p) => isEmail(p.contact))
-  if (!process.env.SMTP_URL || targets.length === 0) return { sent: 0, failed: targets.length }
+  if (!process.env.SMTP_URL || targets.length === 0) return { sentIds: [] as string[], failed: targets.length }
   const transport = nodemailer.createTransport({ url: process.env.SMTP_URL, connectionTimeout: 5000 })
   const results = await Promise.allSettled(
     targets.map(async (p) => {
-      await transport.sendMail({
-        from: required('MAIL_FROM'),
-        to: p.contact,
-        subject: `${prefix}Your gatepass for ${fmtDate(meeting.starts_at)}`,
-        text: [
-          `Hello ${p.name},`,
-          '',
-          `${meeting.host_name} is expecting you at VSP AI & Robotics.`,
-          `${meeting.title}`,
-          `${fmtDate(meeting.starts_at)}, ${fmtTime(meeting.starts_at)} to ${fmtTime(meeting.ends_at)}, ${meeting.room}`,
-          '',
-          `Open your gatepass and show the code at the gate: ${passLink(p.token)}`,
-        ].join('\n'),
-      })
+      const { subject, lines } = write(p)
+      await transport.sendMail({ from: required('MAIL_FROM'), to: p.contact, subject, text: lines.join('\n') })
       return p.id
     }),
   )
   const sentIds = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
-  results.forEach((r) => r.status === 'rejected' && console.error('Pass email failed:', r.reason))
+  results.forEach((r) => r.status === 'rejected' && console.error('Visitor email failed:', r.reason))
+  return { sentIds, failed: targets.length - sentIds.length }
+}
+
+const when = (m: Meeting) => `${fmtDate(m.starts_at)}, ${fmtTime(m.starts_at)} to ${fmtTime(m.ends_at)}, ${m.room}`
+
+/** Emails each pass link. Returns how many were sent and failed. */
+export async function sendPasses(meeting: Meeting, passes: Pass[], prefix = '') {
+  const { sentIds, failed } = await mailVisitors(passes, (p) => ({
+    subject: `${prefix}Your gatepass for ${fmtDate(meeting.starts_at)}`,
+    lines: [
+      `Hello ${p.name},`,
+      '',
+      `${meeting.host_name} is expecting you at VSP AI & Robotics.`,
+      meeting.title,
+      when(meeting),
+      '',
+      `Open your gatepass and show the code at the gate: ${passLink(p.token)}`,
+    ],
+  }))
   if (sentIds.length) {
     const supabase = await db()
     unwrap(await supabase.from('passes').update({ emailed_at: new Date().toISOString() }).in('id', sentIds).select('id'))
   }
-  return { sent: sentIds.length, failed: targets.length - sentIds.length }
+  return { sent: sentIds.length, failed }
+}
+
+export async function sendCancellations(meeting: Meeting, passes: Pass[]) {
+  const { sentIds, failed } = await mailVisitors(passes, (p) => ({
+    subject: `Cancelled: your visit on ${fmtDate(meeting.starts_at)}`,
+    lines: [
+      `Hello ${p.name},`,
+      '',
+      'This meeting at VSP AI & Robotics has been cancelled. Your gatepass will not work at the gate.',
+      meeting.title,
+      when(meeting),
+      '',
+      `Questions? Please contact ${meeting.host_name}.`,
+    ],
+  }))
+  return { sent: sentIds.length, failed }
 }
