@@ -12,25 +12,40 @@
     "test:db": "node --env-file=.env.local --test tests/db.test.mjs",
     "add-staff": "node --env-file=.env.local scripts/add-staff.mjs",
     "backup:hosted": "mkdir -p backups && supabase db dump --linked --data-only --schema public -f backups/gatepass-$(date +%F-%H%M).sql",
-    "test:e2e": "node --env-file=.env.local tests/e2e.mjs"
+    "test:e2e": "node --env-file=.env.local tests/e2e.mjs",
+    "test:cloudflare": "node --env-file=.env.local tests/cloudflare.mjs",
+    "dev:vinext": "vite dev --port 3001",
+    "build:vinext": "vite build",
+    "start:vinext": "vite preview",
+    "deploy:vinext": "vinext-cloudflare deploy",
+    "build:cloudflare": "node --env-file=.env.hosted node_modules/vite/bin/vite.js build",
+    "deploy:cloudflare": "node --env-file=.env.hosted node_modules/.bin/vinext-cloudflare deploy"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.121.0",
+    "@vinext/cloudflare": "^1.5.1",
     "jsqr": "^1.4.0",
     "next": "^16.5.3",
     "nodemailer": "^11.4.1",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "react-server-dom-webpack": "^19.3.1",
+    "vinext": "^1.4.9"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.4",
+    "@vitejs/plugin-react": "^6.4.0",
+    "@vitejs/plugin-rsc": "^0.5.41",
+    "cf": "^1.4.0",
     "playwright-core": "^1.66.1",
     "supabase": "^3.8.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vite": "^8.4.6"
   }
 }

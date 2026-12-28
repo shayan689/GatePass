@@ -2,12 +2,14 @@ import { cache } from 'react'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { createServerClient } from '@supabase/ssr'
+import tls from 'node:tls'
 import nodemailer from 'nodemailer'
-import path from 'node:path'
 import QRCode from 'qrcode'
 import { mailHtml } from './mail'
 import { fmtDate, fmtTime, isEmail, sessionCookie } from './core'
+import { LOGO_PNG } from './logo'
 
+// Public values are passed in spelled out, because the Cloudflare build only fills in literal process.env names.
 function required(name: string, value = process.env[name]): string {
   if (!value) throw new Error(`Missing environment variable ${name}`)
   return value
@@ -16,8 +18,8 @@ function required(name: string, value = process.env[name]): string {
 export async function db() {
   const store = await cookies()
   return createServerClient(
-    required('NEXT_PUBLIC_SUPABASE_URL'),
-    required('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY'),
+    required('NEXT_PUBLIC_SUPABASE_URL', process.env.NEXT_PUBLIC_SUPABASE_URL),
+    required('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY),
     {
       cookieOptions: sessionCookie(),
       cookies: {
@@ -63,19 +65,44 @@ export const passLink = (token: string) => `${required('APP_URL')}/p/${token}`
 type Meeting = { title: string; room: string; host_name: string; starts_at: string; ends_at: string }
 type Pass = { id: string; name: string; contact: string; token: string }
 
-type Attachment = { filename: string; cid: string; path?: string; content?: Buffer }
+type Attachment = { filename: string; cid: string; content: Buffer }
 type Message = { subject: string; lines: string[]; html: string; qr?: string }
+
+export function mailer() {
+  const transport = nodemailer.createTransport({ url: process.env.SMTP_URL, connectionTimeout: 5000 })
+  const { protocol, hostname, port } = new URL(process.env.SMTP_URL!)
+  // nodemailer connects to an IP address it looked up itself, which Cloudflare refuses, so smtps connects by name.
+  // shortcut: only smtps (port 465). A STARTTLS server on port 587 would need the same before it works on Cloudflare.
+  if (protocol === 'smtps:') {
+    transport.getSocket = (_, done) => {
+      const socket = tls.connect({ host: hostname, port: Number(port) || 465, servername: hostname })
+      const fail = (error: Error) => {
+        clearTimeout(timer)
+        socket.destroy()
+        done(error, false)
+      }
+      const timer = setTimeout(() => fail(Object.assign(new Error('Mail server did not answer'), { code: 'ETIMEDOUT' })), 5000)
+      socket.once('error', fail)
+      socket.once('secureConnect', () => {
+        clearTimeout(timer)
+        socket.off('error', fail)
+        done(null, { connection: socket, secured: true })
+      })
+    }
+  }
+  return transport
+}
 
 /** Sends one message to each pass that has an email address. */
 async function mailVisitors(passes: Pass[], write: (p: Pass) => Message) {
   const targets = passes.filter((p) => isEmail(p.contact))
   if (!process.env.SMTP_URL || targets.length === 0) return { sentIds: [] as string[], failed: targets.length }
-  const transport = nodemailer.createTransport({ url: process.env.SMTP_URL, connectionTimeout: 5000 })
+  const transport = mailer()
   const results = await Promise.allSettled(
     targets.map(async (p) => {
       const { subject, lines, html, qr } = write(p)
       // Images travel inside the email, so they show even where this server cannot be reached.
-      const attachments: Attachment[] = [{ filename: 'vsp-logo.png', path: path.join(process.cwd(), 'public/vsp-logo.png'), cid: 'logo' }]
+      const attachments: Attachment[] = [{ filename: 'vsp-logo.png', content: Buffer.from(LOGO_PNG, 'base64'), cid: 'logo' }]
       if (qr) attachments.push({ filename: 'gatepass-qr.png', content: await QRCode.toBuffer(qr, { width: 400, margin: 2, color: { dark: '#011d6b' } }), cid: 'qr' })
       await transport.sendMail({ from: { name: 'VSP AI & Robotics', address: required('MAIL_FROM') }, to: p.contact, subject, text: lines.join('\n'), html, attachments })
       return p.id

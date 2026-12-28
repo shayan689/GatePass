@@ -49,6 +49,17 @@ npm run backup:hosted                                                     # meet
 
 A backup holds visitor details, so keep it private. Restoring one has not been tried.
 
+## Cloudflare Workers (tested locally, not deployed)
+
+```sh
+npm run build:vinext && npm run start:vinext   # preview with the local database
+npm run build:cloudflare                       # build against the Supabase project
+```
+
+The preview reads `APP_URL`, `SMTP_URL` and `MAIL_FROM` from `.dev.vars` if it exists, otherwise from `.env.local`. Point it at the test inbox before running browser tests.
+
+To publish, `npm run deploy:cloudflare`, then set `APP_URL`, `SMTP_URL` and `MAIL_FROM` as Worker secrets. Mail must use `smtps://` (port 465). On Cloudflare, sign-in is also limited to 10 attempts a minute per network address (`cloudflare.config.ts`); Cloudflare counts per location and only approximately. `npm run test:cloudflare` checks it against the local preview.
+
 ## Tests
 
 ```sh

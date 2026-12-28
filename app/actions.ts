@@ -17,6 +17,9 @@ export async function signIn(_: FormState, form: FormData): Promise<FormState> {
   // The last entry is the one added by the web host's proxy; earlier ones can be typed by the caller.
   const ip = (await headers()).get('x-forwarded-for')?.split(',').at(-1)?.trim() ?? 'unknown'
   if (failures.blocked(ip)) return { error: 'Too many wrong passwords. Wait five minutes and try again.', email: text(form, 'email') }
+  // Set by worker.ts on Cloudflare, where the counter above only sees the attempts that reach one instance.
+  const shared = (globalThis as { signInLimit?: { limit(o: { key: string }): Promise<{ success: boolean }> } }).signInLimit
+  if (shared && !(await shared.limit({ key: ip })).success) return { error: 'Too many sign-in attempts. Wait a minute and try again.', email: text(form, 'email') }
   const supabase = await db()
   const { error } = await supabase.auth.signInWithPassword({ email: text(form, 'email'), password: text(form, 'password') })
   if (error) {

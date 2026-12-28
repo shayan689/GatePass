@@ -11,3 +11,7 @@ supabase/.branches/
 .serena/
 # visitor details
 backups/
+/dist/
+.vinext/
+.cloudflare/
+.dev.vars*
