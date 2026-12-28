@@ -84,8 +84,18 @@ export async function updateMeeting(id: string, _: FormState, form: FormData): P
   const meeting = readMeeting(form)
   if (typeof meeting === 'string') return { error: meeting }
   const supabase = await db()
+  const before = unwrap(await supabase.from('meetings').select('cancelled_at, starts_at, ends_at').eq('id', id).single())
+  if (before.cancelled_at) return { error: 'This meeting was cancelled. Reload the page.' }
   unwrap(await supabase.from('meetings').update(meeting).eq('id', id).select('id').single())
-  redirect(`/meetings/${id}?note=${encodeURIComponent('Saved. Visitors’ pass links now show the new details.')}`)
+  let note = 'Saved. Visitors’ pass links now show the new details.'
+  // A moved meeting is mailed to everyone still expected; other edits are not worth an email.
+  const moved = Date.parse(before.starts_at) !== Date.parse(meeting.starts_at) || Date.parse(before.ends_at) !== Date.parse(meeting.ends_at)
+  if (moved) {
+    const passes = unwrap(await supabase.from('passes').select().eq('meeting_id', id).is('revoked_at', null).is('checked_in_at', null))
+    const mail = await sendPasses(meeting, passes, 'New time: ')
+    note = `Meeting moved. ${mail.sent} emailed the new time${mail.failed ? `, ${mail.failed} email failed` : ''}. Tell anyone without an email yourself.`
+  }
+  redirect(`/meetings/${id}?note=${encodeURIComponent(note)}`)
 }
 
 export async function addVisitors(id: string, _: FormState, form: FormData): Promise<FormState> {
@@ -106,6 +116,15 @@ export async function cancelMeeting(id: string) {
   const supabase = await db()
   unwrap(await supabase.from('meetings').update({ cancelled_at: new Date().toISOString() }).eq('id', id).select('id').single())
   revalidatePath(`/meetings/${id}`)
+}
+
+export async function deleteMeeting(id: string) {
+  await requireStaff('host')
+  const supabase = await db()
+  // The database refuses once anyone has checked in, and then returns no row.
+  const gone = unwrap(await supabase.from('meetings').delete().eq('id', id).select('id'))
+  if (!gone.length) redirect(`/meetings/${id}?note=${encodeURIComponent('A visitor has checked in, so this meeting stays in History.')}`)
+  redirect('/meetings')
 }
 
 export async function revokePass(id: string) {

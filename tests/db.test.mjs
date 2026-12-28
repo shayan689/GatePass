@@ -151,6 +151,16 @@ test('old meetings and their visitors are purged, recent ones kept, by the serve
   assert.deepEqual(left.map((p) => p.id), [recent.id])
 })
 
+test('a host can delete a meeting only while nobody has checked in', async () => {
+  const unused = await newPass(-5, 60)
+  const used = await newPass(-5, 60)
+  assert.ifError((await admin.from('passes').update({ checked_in_at: minutes(0) }).eq('id', used.id)).error)
+  const remove = (id) => host.from('meetings').delete().eq('id', id).select('id')
+  assert.equal((await remove(used.meeting_id)).data.length, 0)
+  assert.equal((await remove(unused.meeting_id)).data.length, 1)
+  assert.equal((await admin.from('passes').select('id').eq('id', unused.id)).data.length, 0)
+})
+
 test('a meeting cannot end before it starts', async () => {
   const { error } = await host
     .from('meetings')

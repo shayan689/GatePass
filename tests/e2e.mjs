@@ -225,6 +225,22 @@ try {
   assert.equal((await visitor.request.get(`${APP}/history/export`)).status(), 403)
   step('history exports for hosts and refuses everyone else')
 
+  const { data: later } = await admin.from('meetings')
+    .insert({ title, room: 'R1', host_name: 'E2E', starts_at: new Date(Date.now() + 3600e3).toISOString(), ends_at: new Date(Date.now() + 7200e3).toISOString() })
+    .select('id').single()
+  await admin.from('passes').insert({ meeting_id: later.id, name: 'Priya N', contact: 'priya@example.com' })
+  await host.goto(`${APP}/meetings/${later.id}`)
+  await host.getByText('Postpone or edit meeting').click()
+  await host.getByLabel('Date').fill(new Date(Date.now() + 3 * 86400e3).toISOString().slice(0, 10))
+  await host.getByRole('button', { name: 'Save changes' }).click()
+  await host.getByText('Meeting moved. 1 emailed the new time').waitFor()
+  step('postponing emails visitors the new time')
+
+  await host.getByRole('button', { name: 'Delete meeting' }).click()
+  await host.waitForURL(`${APP}/meetings`)
+  assert.equal((await admin.from('meetings').select('id').eq('id', later.id)).data.length, 0)
+  step('an unused meeting can be deleted')
+
   assert.deepEqual(errors, [])
   step('no page errors')
   process.stdout.write(`Screenshots: ${shots}\n`)

@@ -61,7 +61,7 @@ type Meeting = { title: string; room: string; host_name: string; starts_at: stri
 type Pass = { id: string; name: string; contact: string; token: string }
 
 /** Emails each pass that has an email address. Returns how many were sent and failed. */
-export async function sendPasses(meeting: Meeting, passes: Pass[]) {
+export async function sendPasses(meeting: Meeting, passes: Pass[], prefix = '') {
   const targets = passes.filter((p) => isEmail(p.contact))
   if (!process.env.SMTP_URL || targets.length === 0) return { sent: 0, failed: targets.length }
   const transport = nodemailer.createTransport({ url: process.env.SMTP_URL, connectionTimeout: 5000 })
@@ -70,7 +70,7 @@ export async function sendPasses(meeting: Meeting, passes: Pass[]) {
       await transport.sendMail({
         from: required('MAIL_FROM'),
         to: p.contact,
-        subject: `Your gatepass for ${fmtDate(meeting.starts_at)}`,
+        subject: `${prefix}Your gatepass for ${fmtDate(meeting.starts_at)}`,
         text: [
           `Hello ${p.name},`,
           '',
