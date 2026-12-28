@@ -1,0 +1,155 @@
+'use server'
+// Row-level security in the database is the real guard; requireStaff only gives a clean redirect.
+import { redirect } from 'next/navigation'
+import { revalidatePath } from 'next/cache'
+import { headers } from 'next/headers'
+import { checkVisitors, createLimiter, dayRange, fmtDate, fmtTime, toInstant, type PassDetails, type Visitor } from '@/lib/core'
+import { db, requireStaff, sendPasses, unwrap } from '@/lib/server'
+
+export type FormState = { error?: string; email?: string }
+
+const text = (form: FormData, key: string) => String(form.get(key) ?? '').trim()
+
+// Failed sign-ins only, so staff sharing one office address are not limited by signing in normally.
+const failures = createLimiter(5, 5 * 60_000)
+
+export async function signIn(_: FormState, form: FormData): Promise<FormState> {
+  // The last entry is the one added by the web host's proxy; earlier ones can be typed by the caller.
+  const ip = (await headers()).get('x-forwarded-for')?.split(',').at(-1)?.trim() ?? 'unknown'
+  if (failures.blocked(ip)) return { error: 'Too many wrong passwords. Wait five minutes and try again.', email: text(form, 'email') }
+  const supabase = await db()
+  const { error } = await supabase.auth.signInWithPassword({ email: text(form, 'email'), password: text(form, 'password') })
+  if (error) {
+    failures.fail(ip)
+    return { error: 'Wrong email or password, or too many attempts.', email: text(form, 'email') }
+  }
+  redirect('/')
+}
+
+export async function signOut() {
+  const supabase = await db()
+  await supabase.auth.signOut()
+  redirect('/login')
+}
+
+function readMeeting(form: FormData) {
+  const meeting = { title: text(form, 'title'), room: text(form, 'room'), host_name: text(form, 'host_name') }
+  const starts_at = toInstant(text(form, 'date'), text(form, 'starts'))
+  const ends_at = toInstant(text(form, 'date'), text(form, 'ends'))
+  if (!meeting.title || !meeting.room || !meeting.host_name || !starts_at || !ends_at) return 'Fill in every meeting detail.'
+  if (ends_at <= starts_at) return 'The meeting must end after it starts.'
+  if (ends_at < new Date().toISOString()) return `That meeting would have ended at ${fmtTime(ends_at)} on ${fmtDate(ends_at)}, which has passed. Check AM and PM.`
+  return { ...meeting, starts_at, ends_at }
+}
+
+function readVisitors(form: FormData): Visitor[] | string {
+  try {
+    const raw: unknown = JSON.parse(text(form, 'visitors'))
+    if (!Array.isArray(raw)) return 'Could not read the visitor list.'
+    const list = raw.map((v) => ({
+      name: String(v?.name ?? '').trim(),
+      contact: String(v?.contact ?? '').trim(),
+      company: String(v?.company ?? '').trim(),
+    }))
+    return checkVisitors(list) ?? list
+  } catch {
+    return 'Could not read the visitor list.'
+  }
+}
+
+async function issue(meetingId: string, visitors: Visitor[]) {
+  const supabase = await db()
+  const meeting = unwrap(await supabase.from('meetings').select().eq('id', meetingId).single())
+  const passes = unwrap(
+    await supabase.from('passes').insert(visitors.map((v) => ({ ...v, meeting_id: meetingId }))).select(),
+  )
+  const mail = await sendPasses(meeting, passes)
+  return `${passes.length} issued, ${mail.sent} emailed${mail.failed ? `, ${mail.failed} email failed` : ''}`
+}
+
+export async function createMeeting(_: FormState, form: FormData): Promise<FormState> {
+  await requireStaff('host')
+  const meeting = readMeeting(form)
+  if (typeof meeting === 'string') return { error: meeting }
+  const visitors = readVisitors(form)
+  if (typeof visitors === 'string') return { error: visitors }
+  const supabase = await db()
+  const { id } = unwrap(await supabase.from('meetings').insert(meeting).select('id').single())
+  const note = await issue(id, visitors)
+  redirect(`/meetings/${id}?note=${encodeURIComponent(note)}`)
+}
+
+export async function updateMeeting(id: string, _: FormState, form: FormData): Promise<FormState> {
+  await requireStaff('host')
+  const meeting = readMeeting(form)
+  if (typeof meeting === 'string') return { error: meeting }
+  const supabase = await db()
+  unwrap(await supabase.from('meetings').update(meeting).eq('id', id).select('id').single())
+  redirect(`/meetings/${id}?note=${encodeURIComponent('Saved. Visitors’ pass links now show the new details.')}`)
+}
+
+export async function addVisitors(id: string, _: FormState, form: FormData): Promise<FormState> {
+  await requireStaff('host')
+  const visitors = readVisitors(form)
+  if (typeof visitors === 'string') return { error: visitors }
+  const supabase = await db()
+  const meeting = unwrap(await supabase.from('meetings').select('cancelled_at, ends_at').eq('id', id).single())
+  if (meeting.cancelled_at || new Date(meeting.ends_at) < new Date()) {
+    return { error: 'This meeting was cancelled or has ended. Reload the page.' }
+  }
+  const note = await issue(id, visitors)
+  redirect(`/meetings/${id}?note=${encodeURIComponent(note)}`)
+}
+
+export async function cancelMeeting(id: string) {
+  await requireStaff('host')
+  const supabase = await db()
+  unwrap(await supabase.from('meetings').update({ cancelled_at: new Date().toISOString() }).eq('id', id).select('id').single())
+  revalidatePath(`/meetings/${id}`)
+}
+
+export async function revokePass(id: string) {
+  await requireStaff('host')
+  const supabase = await db()
+  unwrap(await supabase.from('passes').update({ revoked_at: new Date().toISOString() }).eq('id', id).select('id').single())
+  revalidatePath('/meetings/[id]', 'page')
+}
+
+export async function resendPass(id: string) {
+  await requireStaff('host')
+  const supabase = await db()
+  const pass = unwrap(await supabase.from('passes').select('*, status, meetings(*)').eq('id', id).single())
+  // The page may be older than a revoke or cancel done elsewhere.
+  if (pass.status !== 'valid' && pass.status !== 'too_early') {
+    redirect(`/meetings/${pass.meeting_id}?note=${encodeURIComponent(`${pass.name}’s pass can no longer be sent.`)}`)
+  }
+  const mail = await sendPasses(pass.meetings, [pass])
+  redirect(`/meetings/${pass.meeting_id}?note=${encodeURIComponent(mail.sent ? `Emailed ${pass.name}` : 'Email failed')}`)
+}
+
+export async function gate(token: string, action: 'status' | 'check_in' | 'check_out'): Promise<PassDetails> {
+  await requireStaff()
+  const fn = { status: 'gate_status', check_in: 'gate_check_in', check_out: 'gate_check_out' }[action]
+  const supabase = await db()
+  const result = unwrap(await supabase.rpc(fn, { p_token: token }))
+  revalidatePath('/gate')
+  return result as PassDetails
+}
+
+/** Today's visitors matching a name, for guards when a code cannot be scanned. */
+export async function findToday(query: string) {
+  await requireStaff()
+  const q = query.replace(/[%_\\]/g, '').trim()
+  if (q.length < 2) return []
+  const [from, to] = dayRange()
+  const supabase = await db()
+  return unwrap(
+    await supabase
+      .from('passes')
+      .select('id, name, company, token, meetings!inner(title, starts_at)')
+      .ilike('name', `%${q}%`)
+      .gte('meetings.starts_at', from)
+      .lt('meetings.starts_at', to)
+      .limit(10),
+  ) as unknown as { id: string; name: string; company: string; token: string; meetings: { title: string; starts_at: string } }[]
+}
