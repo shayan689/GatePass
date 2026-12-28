@@ -29,6 +29,17 @@ SMTP_URL=smtp://127.0.0.1:54325
 MAIL_FROM=gatepass@vsp.local
 ```
 
+## Run against the hosted Supabase project
+
+Put the project URL, publishable key, secret key, `APP_URL` and mail settings in `.env.hosted` (ignored by git), then:
+
+```sh
+npm run build:hosted && npm run start:hosted
+node --env-file=.env.hosted scripts/add-staff.mjs name@company.com host "Full Name"
+```
+
+Run `npm run build` again before testing locally, because the database address is fixed at build time.
+
 ## Tests
 
 ```sh
