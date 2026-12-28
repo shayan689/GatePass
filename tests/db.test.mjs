@@ -161,6 +161,16 @@ test('a host can delete a meeting only while nobody has checked in', async () =>
   assert.equal((await admin.from('passes').select('id').eq('id', unused.id)).data.length, 0)
 })
 
+test('a host cannot rewrite the entry record through the API', async () => {
+  const pass = await newPass(-5, 60)
+  assert.ifError((await admin.from('passes').update({ checked_in_at: minutes(0) }).eq('id', pass.id)).error)
+  for (const change of [{ checked_in_at: null }, { checked_out_at: minutes(0) }, { token: 'chosen' }, { meeting_id: pass.meeting_id }]) {
+    assert.ok((await host.from('passes').update(change).eq('id', pass.id)).error, Object.keys(change)[0])
+  }
+  assert.ok((await host.from('passes').insert({ meeting_id: pass.meeting_id, name: 'n', contact: 'abc', checked_in_at: minutes(0) })).error)
+  assert.ifError((await host.from('passes').update({ revoked_at: minutes(0) }).eq('id', pass.id)).error)
+})
+
 test('a meeting cannot end before it starts', async () => {
   const { error } = await host
     .from('meetings')

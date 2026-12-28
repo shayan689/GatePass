@@ -16,6 +16,8 @@ mkdirSync(shots, { recursive: true })
 
 const admin = createClient(DB, process.env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } })
 const run = Date.now()
+// The office's day, matching lib/core.ts.
+const isoDay = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(ms)
 const password = 'e2e-password-123'
 const users = []
 async function addStaff(role, name) {
@@ -108,7 +110,7 @@ try {
   await host.getByLabel('Room').fill('Boardroom')
   const now = Date.now()
   await host.getByLabel('Starts').selectOption(quarter(now))
-  await host.getByLabel('Ends').selectOption(quarter(now + 60 * 60_000))
+  await host.getByLabel('Ends').selectOption(isoDay(now + 60 * 60_000) === isoDay(now) ? quarter(now + 60 * 60_000) : '23:45')
   await host.getByRole('button', { name: 'Issue gatepasses' }).click()
   await host.getByText('Add at least one visitor.').waitFor()
   assert.equal(await host.getByLabel('Meeting title').inputValue(), title)
