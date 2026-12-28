@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseVisitors, checkVisitors, isEmail, toCsv, toInstant, dayRange, codeFrom, createLimiter } from '../lib/core.ts'
+import { mailHtml } from '../lib/mail.ts'
 
 test('parses a pasted list, skipping blank lines', () => {
   assert.deepEqual(parseVisitors('Asha Rao, asha@example.com, Northwind\n\n Daniel Cho,+91 90000 00001 \n'), [
@@ -62,4 +63,16 @@ test('blocks an address after five failures, until the window passes', () => {
   assert.equal(limit.blocked('a', 999), true)
   assert.equal(limit.blocked('b', 999), false)
   assert.equal(limit.blocked('a', 1000), false)
+})
+
+test('visitor email shows the details and never runs what was typed', () => {
+  const html = mailHtml({
+    heading: 'Your gatepass', name: '<img src=x onerror=alert(1)>', intro: 'A & B is expecting you.',
+    rows: [['Meeting', '"Review" <b>']], link: 'http://x/p/abc',
+  })
+  assert.ok(!html.includes('<img src=x') && !html.includes('<b>'))
+  assert.match(html, /&lt;img src=x/)
+  assert.match(html, /cid:qr/)
+  assert.match(html, /href="http:\/\/x\/p\/abc"/)
+  assert.ok(!mailHtml({ heading: 'Cancelled', name: 'A', intro: 'Off.', rows: [] }).includes('cid:qr'))
 })

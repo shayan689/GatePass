@@ -3,6 +3,9 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { createServerClient } from '@supabase/ssr'
 import nodemailer from 'nodemailer'
+import path from 'node:path'
+import QRCode from 'qrcode'
+import { mailHtml } from './mail'
 import { fmtDate, fmtTime, isEmail, sessionCookie } from './core'
 
 function required(name: string, value = process.env[name]): string {
@@ -60,7 +63,8 @@ export const passLink = (token: string) => `${required('APP_URL')}/p/${token}`
 type Meeting = { title: string; room: string; host_name: string; starts_at: string; ends_at: string }
 type Pass = { id: string; name: string; contact: string; token: string }
 
-type Message = { subject: string; lines: string[] }
+type Attachment = { filename: string; cid: string; path?: string; content?: Buffer }
+type Message = { subject: string; lines: string[]; html: string; qr?: string }
 
 /** Sends one message to each pass that has an email address. */
 async function mailVisitors(passes: Pass[], write: (p: Pass) => Message) {
@@ -69,8 +73,11 @@ async function mailVisitors(passes: Pass[], write: (p: Pass) => Message) {
   const transport = nodemailer.createTransport({ url: process.env.SMTP_URL, connectionTimeout: 5000 })
   const results = await Promise.allSettled(
     targets.map(async (p) => {
-      const { subject, lines } = write(p)
-      await transport.sendMail({ from: required('MAIL_FROM'), to: p.contact, subject, text: lines.join('\n') })
+      const { subject, lines, html, qr } = write(p)
+      // Images travel inside the email, so they show even where this server cannot be reached.
+      const attachments: Attachment[] = [{ filename: 'vsp-logo.png', path: path.join(process.cwd(), 'public/vsp-logo.png'), cid: 'logo' }]
+      if (qr) attachments.push({ filename: 'gatepass-qr.png', content: await QRCode.toBuffer(qr, { width: 400, margin: 2, color: { dark: '#011d6b' } }), cid: 'qr' })
+      await transport.sendMail({ from: { name: 'VSP AI & Robotics', address: required('MAIL_FROM') }, to: p.contact, subject, text: lines.join('\n'), html, attachments })
       return p.id
     }),
   )
@@ -80,6 +87,14 @@ async function mailVisitors(passes: Pass[], write: (p: Pass) => Message) {
 }
 
 const when = (m: Meeting) => `${fmtDate(m.starts_at)}, ${fmtTime(m.starts_at)} to ${fmtTime(m.ends_at)}, ${m.room}`
+
+const rows = (m: Meeting): [string, string][] => [
+  ['Meeting', m.title],
+  ['Date', fmtDate(m.starts_at)],
+  ['Time', `${fmtTime(m.starts_at)} to ${fmtTime(m.ends_at)}`],
+  ['Room', m.room],
+  ['Host', m.host_name],
+]
 
 /** Emails each pass link. Returns how many were sent and failed. */
 export async function sendPasses(meeting: Meeting, passes: Pass[], prefix = '') {
@@ -94,6 +109,14 @@ export async function sendPasses(meeting: Meeting, passes: Pass[], prefix = '') 
       '',
       `Open your gatepass and show the code at the gate: ${passLink(p.token)}`,
     ],
+    qr: passLink(p.token),
+    html: mailHtml({
+      heading: prefix ? 'Your meeting has a new time' : 'Your gatepass',
+      name: p.name,
+      intro: `${meeting.host_name} is expecting you at VSP AI & Robotics.`,
+      rows: rows(meeting),
+      link: passLink(p.token),
+    }),
   }))
   if (sentIds.length) {
     const supabase = await db()
@@ -114,6 +137,13 @@ export async function sendCancellations(meeting: Meeting, passes: Pass[]) {
       '',
       `Questions? Please contact ${meeting.host_name}.`,
     ],
+    html: mailHtml({
+      heading: 'Meeting cancelled',
+      name: p.name,
+      intro: `This meeting at VSP AI & Robotics has been cancelled, and your gatepass will not work at the gate. Questions? Please contact ${meeting.host_name}.`,
+      rows: rows(meeting),
+      cancelled: true,
+    }),
   }))
   return { sent: sentIds.length, failed }
 }
